@@ -3,7 +3,7 @@
 > Natural-language and image-based search over 118k images: OpenCLIP embeddings, a FAISS
 > vector index with measured recall/latency/memory trade-offs, and a FastAPI + web UI.
 
-![ui](docs/ui.png) *(add a screenshot/GIF of the search UI here)*
+![ui](docs/ui.png) 
 
 ---
 
