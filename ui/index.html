@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>CLIP Visual Search</title>
+<style>
+  :root {
+    --bg: #0b0e13; --panel: #12161f; --border: #232a38;
+    --text: #e8eaed; --muted: #8b93a1; --accent: #6ea8ff;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  header { max-width: 1100px; margin: 0 auto; padding: 36px 20px 8px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  h1 span { color: var(--accent); }
+  .sub { color: var(--muted); font-size: 14px; margin-bottom: 20px; }
+
+  .searchbar {
+    display: flex; gap: 10px; max-width: 1100px; margin: 0 auto; padding: 0 20px;
+  }
+  .searchbar input[type=text] {
+    flex: 1; padding: 12px 16px; font-size: 16px; color: var(--text);
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    outline: none;
+  }
+  .searchbar input[type=text]:focus { border-color: var(--accent); }
+  button {
+    padding: 12px 20px; font-size: 15px; border-radius: 10px; border: none;
+    background: var(--accent); color: #0b0e13; font-weight: 600; cursor: pointer;
+  }
+  button:hover { filter: brightness(1.1); }
+
+  #drop {
+    max-width: 1100px; margin: 12px auto 0; padding: 14px 20px;
+    border: 1.5px dashed var(--border); border-radius: 10px; color: var(--muted);
+    text-align: center; cursor: pointer; font-size: 14px;
+    margin-left: 20px; margin-right: 20px;
+  }
+  @media (min-width: 1140px) { #drop { margin-left: auto; margin-right: auto; } }
+  #drop.hover { border-color: var(--accent); color: var(--accent); background: rgba(110,168,255,.06); }
+
+  #status { max-width: 1100px; margin: 14px auto 0; padding: 0 20px; color: var(--muted); font-size: 13px; }
+
+  #grid {
+    max-width: 1100px; margin: 18px auto 60px; padding: 0 20px;
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px;
+  }
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+    overflow: hidden; position: relative;
+  }
+  .card img { width: 100%; height: 170px; object-fit: cover; display: block; background: #000; }
+  .card .row {
+    display: flex; justify-content: space-between; align-items: center; padding: 8px 10px;
+  }
+  .score {
+    font-size: 12px; color: var(--accent); font-variant-numeric: tabular-nums;
+  }
+  .similar {
+    font-size: 12px; background: transparent; color: var(--muted); font-weight: 500;
+    border: 1px solid var(--border); padding: 4px 10px; border-radius: 7px;
+  }
+  .similar:hover { color: var(--accent); border-color: var(--accent); filter: none; }
+
+  .chips { max-width: 1100px; margin: 10px auto 0; padding: 0 20px; display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip {
+    font-size: 13px; color: var(--muted); background: var(--panel);
+    border: 1px solid var(--border); border-radius: 999px; padding: 6px 14px; cursor: pointer;
+  }
+  .chip:hover { color: var(--accent); border-color: var(--accent); }
+</style>
+</head>
+<body>
+  <header>
+    <h1>CLIP <span>Visual Search</span></h1>
+    <div class="sub" id="stats">Text-to-image and image-to-image search over a CLIP-embedded corpus (FAISS index).</div>
+  </header>
+
+  <div class="searchbar">
+    <input type="text" id="q" placeholder='Try: "a dog catching a frisbee", "sunset over the ocean", "pizza on a wooden table"…' autofocus />
+    <button onclick="searchText()">Search</button>
+  </div>
+
+  <div class="chips">
+    <span class="chip">a dog catching a frisbee</span>
+    <span class="chip">people playing baseball at night</span>
+    <span class="chip">red double decker bus</span>
+    <span class="chip">a plate of sushi</span>
+    <span class="chip">reflection in a mirror</span>
+  </div>
+
+  <div id="drop">📷 drop an image here (or click to pick) for image-to-image search</div>
+  <input type="file" id="file" accept="image/*" style="display:none" />
+
+  <div id="status"></div>
+  <div id="grid"></div>
+
+<script>
+const grid = document.getElementById("grid");
+const status = document.getElementById("status");
+const q = document.getElementById("q");
+const drop = document.getElementById("drop");
+const file = document.getElementById("file");
+
+fetch("/api/stats").then(r => r.json()).then(s => {
+  document.getElementById("stats").textContent =
+    `${s.corpus_size.toLocaleString()} images · ${s.model} · ${s.index_type}`;
+}).catch(() => {});
+
+function render(data, label) {
+  const t = data.timing_ms;
+  status.textContent =
+    `${label} — ${data.results.length} results · embed ${t.embed} ms · index search ${t.search} ms`;
+  grid.innerHTML = "";
+  for (const r of data.results) {
+    const card = document.createElement("div");
+    card.className = "card";
+    card.innerHTML = `
+      <a href="${r.url}" target="_blank"><img loading="lazy" src="${r.url}" alt=""></a>
+      <div class="row">
+        <span class="score">${r.score.toFixed(3)}</span>
+        <button class="similar" onclick="searchSimilar(${r.id})">find similar</button>
+      </div>`;
+    grid.appendChild(card);
+  }
+}
+
+async function searchText() {
+  if (!q.value.trim()) return;
+  status.textContent = "searching…";
+  const res = await fetch(`/api/search?q=${encodeURIComponent(q.value)}&k=24`);
+  render(await res.json(), `"${q.value}"`);
+}
+
+async function searchSimilar(id) {
+  status.textContent = "searching…";
+  const res = await fetch(`/api/similar?id=${id}&k=24`);
+  render(await res.json(), `similar to #${id}`);
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+async function searchImage(f) {
+  status.textContent = `searching with ${f.name}…`;
+  const fd = new FormData();
+  fd.append("file", f);
+  const res = await fetch("/api/search-image?k=24", { method: "POST", body: fd });
+  render(await res.json(), `image: ${f.name}`);
+}
+
+q.addEventListener("keydown", e => { if (e.key === "Enter") searchText(); });
+document.querySelectorAll(".chip").forEach(c =>
+  c.addEventListener("click", () => { q.value = c.textContent; searchText(); }));
+
+drop.addEventListener("click", () => file.click());
+file.addEventListener("change", () => { if (file.files[0]) searchImage(file.files[0]); });
+["dragover", "dragenter"].forEach(ev =>
+  drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add("hover"); }));
+["dragleave", "drop"].forEach(ev =>
+  drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove("hover"); }));
+drop.addEventListener("drop", e => {
+  const f = e.dataTransfer.files[0];
+  if (f) searchImage(f);
+});
+</script>
+</body>
+</html>
